@@ -1,4 +1,6 @@
 import uuid
+from datetime import datetime
+from enum import Enum
 
 from pydantic import EmailStr
 from sqlmodel import Field, Relationship, SQLModel
@@ -43,6 +45,8 @@ class UpdatePassword(SQLModel):
 class User(UserBase, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     hashed_password: str
+    is_online: bool = Field(default=False)
+    last_seen: datetime | None = Field(default=None)
     items: list["Item"] = Relationship(back_populates="owner", cascade_delete=True)
 
 
@@ -111,3 +115,102 @@ class TokenPayload(SQLModel):
 class NewPassword(SQLModel):
     token: str
     new_password: str = Field(min_length=8, max_length=40)
+
+
+# Messaging models
+class MessageType(str, Enum):
+    TEXT = "text"
+    IMAGE = "image"
+    FILE = "file"
+
+
+class ChatBase(SQLModel):
+    name: str | None = Field(default=None, max_length=255)
+    is_group: bool = False
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class ChatCreate(SQLModel):
+    name: str | None = Field(default=None, max_length=255)
+    is_group: bool = False
+    participant_ids: list[uuid.UUID] = []
+
+
+class Chat(ChatBase, table=True):
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    messages: list["Message"] = Relationship(back_populates="chat", cascade_delete=True)
+    participants: list["ChatParticipant"] = Relationship(back_populates="chat", cascade_delete=True)
+
+
+class ChatParticipant(SQLModel, table=True):
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    chat_id: uuid.UUID = Field(foreign_key="chat.id", nullable=False, ondelete="CASCADE")
+    user_id: uuid.UUID = Field(foreign_key="user.id", nullable=False, ondelete="CASCADE")
+    joined_at: datetime = Field(default_factory=datetime.utcnow)
+    last_read_at: datetime | None = Field(default=None)
+    
+    chat: Chat | None = Relationship(back_populates="participants")
+    user: User | None = Relationship()
+
+
+class MessageBase(SQLModel):
+    content: str = Field(max_length=4000)
+    message_type: MessageType = MessageType.TEXT
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    edited_at: datetime | None = Field(default=None)
+
+
+class MessageCreate(SQLModel):
+    content: str = Field(max_length=4000)
+    message_type: MessageType = MessageType.TEXT
+    chat_id: uuid.UUID
+
+
+class MessageUpdate(SQLModel):
+    content: str = Field(max_length=4000)
+
+
+class Message(MessageBase, table=True):
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    chat_id: uuid.UUID = Field(foreign_key="chat.id", nullable=False, ondelete="CASCADE")
+    sender_id: uuid.UUID = Field(foreign_key="user.id", nullable=False, ondelete="CASCADE")
+    
+    chat: Chat | None = Relationship(back_populates="messages")
+    sender: User | None = Relationship()
+
+
+class MessagePublic(MessageBase):
+    id: uuid.UUID
+    chat_id: uuid.UUID
+    sender_id: uuid.UUID
+    sender: UserPublic | None = None
+
+
+class MessagesPublic(SQLModel):
+    data: list[MessagePublic]
+    count: int
+
+
+class ChatPublic(ChatBase):
+    id: uuid.UUID
+    participant_count: int = 0
+    last_message: MessagePublic | None = None
+    participants: list[UserPublic] = []
+
+
+class ChatsPublic(SQLModel):
+    data: list[ChatPublic]
+    count: int
+
+
+class OnlineStatus(SQLModel):
+    user_id: uuid.UUID
+    is_online: bool
+    last_seen: datetime | None = None
+
+
+class TypingStatus(SQLModel):
+    user_id: uuid.UUID
+    chat_id: uuid.UUID
+    is_typing: bool
